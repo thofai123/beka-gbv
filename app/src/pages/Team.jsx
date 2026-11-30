@@ -37,6 +37,7 @@ import { motion } from "framer-motion";
 
 const TEAM_PIN_SESSION_KEY = "beka_team_pin_unlocked";
 const TEAM_PIN_EXPIRY_KEY = "beka_team_pin_expires_at";
+const TEAM_AWAY_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes away from Team tab
 
 function clearStoredPinSession() {
   try {
@@ -46,8 +47,25 @@ function clearStoredPinSession() {
 }
 
 function getStoredPinSession() {
-  clearStoredPinSession();
-  return { valid: false, pin: "", expiresAt: 0 };
+  try {
+    const pin = sessionStorage.getItem(TEAM_PIN_SESSION_KEY) || "";
+    const rawExpiry = sessionStorage.getItem(TEAM_PIN_EXPIRY_KEY);
+    if (!pin) {
+      clearStoredPinSession();
+      return { valid: false, pin: "", expiresAt: 0, expired: false };
+    }
+    const expiresAt = rawExpiry ? Number(rawExpiry) : 0;
+    if (expiresAt > 0 && Date.now() >= expiresAt) {
+      clearStoredPinSession();
+      return { valid: false, pin: "", expiresAt: 0, expired: true };
+    }
+    // User is back inside the Team tab before timeout: pause/clear away countdown
+    sessionStorage.removeItem(TEAM_PIN_EXPIRY_KEY);
+    return { valid: true, pin, expiresAt: 0, expired: false };
+  } catch {
+    clearStoredPinSession();
+    return { valid: false, pin: "", expiresAt: 0, expired: false };
+  }
 }
 
 const roleConfig = {
@@ -303,36 +321,27 @@ export default function Team() {
   const [nowMs, setNowMs]               = useState(() => Date.now());
   const [pinInput, setPinInput]         = useState("");
   const [verifyingPin, setVerifyingPin] = useState(false);
-  const [pinExpiredNotice, setPinExpiredNotice] = useState(false);
+  const [pinExpiredNotice, setPinExpiredNotice] = useState(() => Boolean(pinSession.expired));
 
   const pinUnlocked = Boolean(pinSession.valid);
+  const pinUnlockedRef = useRef(pinUnlocked);
+  pinUnlockedRef.current = pinUnlocked;
 
-  const lockPinPrompt = useCallback(() => {
-    setPinSession((prev) => {
-      if (!prev.valid) return prev;
-      clearStoredPinSession();
-      setPinInput("");
-      setPinExpiredNotice(true);
-      return { valid: false, pin: "", expiresAt: 0 };
-    });
-  }, []);
-
+  // Pause timer while active inside Team tab; start 2-minute countdown only when leaving Team tab
   useEffect(() => {
-    if (!pinUnlocked) return;
-    const handleOutsideActivity = (e) => {
-      const target = e.target;
-      if (!target || !(target instanceof Element)) return;
-      if (teamPanelRef.current && teamPanelRef.current.contains(target)) return;
-      if (target.closest("[role='dialog'], [data-radix-popper-content-wrapper]")) return;
-      lockPinPrompt();
-    };
-    document.addEventListener("mouseover", handleOutsideActivity, true);
-    document.addEventListener("pointerdown", handleOutsideActivity, true);
+    if (pinUnlocked) {
+      try {
+        sessionStorage.removeItem(TEAM_PIN_EXPIRY_KEY);
+      } catch {}
+    }
     return () => {
-      document.removeEventListener("mouseover", handleOutsideActivity, true);
-      document.removeEventListener("pointerdown", handleOutsideActivity, true);
+      if (pinUnlockedRef.current) {
+        try {
+          sessionStorage.setItem(TEAM_PIN_EXPIRY_KEY, String(Date.now() + TEAM_AWAY_TIMEOUT_MS));
+        } catch {}
+      }
     };
-  }, [pinUnlocked, lockPinPrompt]);
+  }, [pinUnlocked]);
 
   const [showAddAdmin, setShowAddAdmin]     = useState(false);
   const [fullName, setFullName]             = useState("");
@@ -367,14 +376,16 @@ export default function Team() {
     try {
       const cleanPin = pinInput.trim();
       await apiClient.functions.invoke("verifyAdminPin", { pin: cleanPin });
-      const expiresAt = Date.now() + 60 * 1000;
       sessionStorage.setItem(TEAM_PIN_SESSION_KEY, cleanPin);
-      sessionStorage.setItem(TEAM_PIN_EXPIRY_KEY, String(expiresAt));
-      setPinSession({ valid: true, pin: cleanPin, expiresAt });
+      sessionStorage.removeItem(TEAM_PIN_EXPIRY_KEY);
+      setPinSession({ valid: true, pin: cleanPin, expiresAt: 0, expired: false });
       setNowMs(Date.now());
       setPinInput("");
       setPinExpiredNotice(false);
-      toast({ title: "Team Console Unlocked", description: "PIN will automatically renew every 5 minutes." });
+      toast({
+        title: "Team Console Unlocked",
+        description: "Session stays active while on Team; 2-minute lock timer starts when you leave this tab.",
+      });
     } catch (err) {
       toast({
         title: "Incorrect PIN",

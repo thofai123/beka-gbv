@@ -10,10 +10,23 @@
 const isBrowser = typeof window !== "undefined";
 const TOKEN_KEY = "auth_token";
 
+const PRODUCTION_BACKEND_API = "https://beka-backend-production.up.railway.app/api";
+
+function resolveApiBaseUrl() {
+  const configured = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
+  if (!isBrowser) return configured;
+  const isNative =
+    Boolean(window.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol === "capacitor:" ||
+    (window.location.hostname === "localhost" && !window.location.port);
+  if (isNative && configured.startsWith("/")) {
+    return PRODUCTION_BACKEND_API;
+  }
+  return configured;
+}
+
 export const apiConfig = {
-  // Where the backend lives. Set VITE_API_BASE_URL at build time.
-  // Defaults to a same-origin "/api" prefix (handy behind an nginx reverse proxy).
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || "/api",
+  apiBaseUrl: resolveApiBaseUrl(),
 };
 
 export function getToken() {

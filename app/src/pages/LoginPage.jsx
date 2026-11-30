@@ -157,17 +157,30 @@ export default function LoginPage() {
           </div>
         </div>
 
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSignIn();
+          }}
+          method="post"
+          action="/beka/login"
+        >
         {/* Email */}
         <div style={{ position: "relative", marginBottom: 12 }}>
           <span style={iconWrap}><Mail size={16} /></span>
           <input
             type="email"
+            name="email"
+            id="beka-login-email"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             placeholder="Email address"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             onFocus={() => setFocusField("email")}
             onBlur={() => setFocusField(null)}
-            onKeyDown={(e) => e.key === "Enter" && handleSignIn()}
             style={focusStyle("email")}
           />
         </div>
@@ -177,12 +190,14 @@ export default function LoginPage() {
           <span style={iconWrap}><Lock size={16} /></span>
           <input
             type={showPass ? "text" : "password"}
+            name="password"
+            id="beka-login-password"
+            autoComplete="current-password"
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             onFocus={() => setFocusField("password")}
             onBlur={() => setFocusField(null)}
-            onKeyDown={(e) => e.key === "Enter" && handleSignIn()}
             style={{ ...focusStyle("password"), paddingRight: 42 }}
           />
           <button
@@ -203,7 +218,7 @@ export default function LoginPage() {
 
         {/* Sign In button */}
         <button
-          onClick={handleSignIn}
+          type="submit"
           disabled={loading}
           style={{
             width: "100%",
@@ -225,6 +240,7 @@ export default function LoginPage() {
         >
           {loading ? <Loader2 size={18} style={{ animation: "spin 1s linear infinite" }} /> : "Sign In"}
         </button>
+        </form>
 
         {/* Error */}
         <AnimatePresence>
