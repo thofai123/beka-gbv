@@ -228,7 +228,39 @@ Rules:
 2. Set "urgent" to true if the user mentions immediate danger, physical threat, fire, medical emergency, suicide crisis, or needing urgent rescue/shelter.
 3. Return 2 to 4 relevant "actions" pointing directly to the matching "/beka/resources?tab=..." route, app route, or "tel:..." number so they can tap straight through.`;
 
-// POST /integrations/llm -> Google Gemini with automatic local helpline router fallback
+async function callGroqJson({ systemInstruction, userContent, temperature = 0.2 }) {
+  const groqKey = process.env.GROQ_API_KEY;
+  if (!groqKey) return null;
+
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      temperature,
+      response_format: { type: "json_object" },
+      messages: [
+        ...(systemInstruction ? [{ role: "system", content: systemInstruction }] : []),
+        { role: "user", content: userContent },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Groq HTTP ${res.status}: ${errText}`);
+  }
+
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) throw new Error("Empty Groq response");
+  return JSON.parse(content);
+}
+
+// POST /integrations/llm -> Groq (Llama 3.3 70B) / Gemini with local helpline router fallback
 router.post("/llm", requireAuth, async (req, res) => {
   const { mode, query, prompt } = req.body || {};
   const geminiKey = process.env.GEMINI_API_KEY;
@@ -236,6 +268,25 @@ router.post("/llm", requireAuth, async (req, res) => {
 
   if (mode === "assistant") {
     const userQuery = String(query || "").trim() || "Give me a quick overview of what I can do in this app.";
+
+    if (process.env.GROQ_API_KEY) {
+      try {
+        const parsed = await callGroqJson({
+          systemInstruction: ASSISTANT_SYSTEM_INSTRUCTION + "\nRespond ONLY with a valid JSON object matching { \"urgent\": boolean, \"reply\": string, \"actions\": [{ \"label\": string, \"description\": string, \"route\": string }] }.",
+          userContent: userQuery,
+          temperature: 0.25,
+        });
+        if (parsed && typeof parsed.reply === "string" && Array.isArray(parsed.actions)) {
+          return res.json({
+            urgent: Boolean(parsed.urgent),
+            reply: parsed.reply,
+            actions: parsed.actions,
+          });
+        }
+      } catch (err) {
+        console.warn("[LLM] Groq assistant unavailable, falling back:", err.message);
+      }
+    }
 
     if (hasGemini) {
       try {
@@ -281,6 +332,24 @@ router.post("/llm", requireAuth, async (req, res) => {
   // Risk Assessment Mode
   if (!prompt) {
     return res.json({ risk_level: "medium", ai_summary: "" });
+  }
+
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const parsed = await callGroqJson({
+        systemInstruction: "Respond ONLY with a valid JSON object matching { \"risk_level\": \"low\" | \"medium\" | \"high\" | \"critical\", \"ai_summary\": string }.",
+        userContent: String(prompt),
+        temperature: 0.2,
+      });
+      if (parsed && typeof parsed.risk_level === "string") {
+        return res.json({
+          risk_level: parsed.risk_level,
+          ai_summary: String(parsed.ai_summary || ""),
+        });
+      }
+    } catch (err) {
+      console.warn("[LLM] Groq risk assessment unavailable, falling back:", err.message);
+    }
   }
 
   if (hasGemini) {
